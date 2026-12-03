@@ -13,11 +13,11 @@
   ]},
   {"id": "t1", "type": "table", "caption": "What the sources allow you to compare", "vendors": ["lf", "cv"], "rows": [
     {"id": "scale", "label": "Rating scale", "cells": {"lf": {"text": "Grades {{f:lf_grades}}", "refs": ["lf_grades"]}, "cv": {"text": "{{f:cv_scale}}", "refs": ["cv_scale"]}}, "ask": "How are grades bands set and reviewed?"},
-    {"id": "cadence", "label": "Update cadence", "cells": {"lf": {"text": "Ratings {{f:lf_cadence}}", "refs": ["lf_cadence"]}, "cv": {"text": "Ratings {{f:cv_cadence}}", "refs": ["cv_cadence"]}}, "ask": "Is the cadence the same for vendors you do not pay to monitor?"},
+    {"id": "cadence", "label": "How often ratings are updated", "cells": {"lf": {"text": "Ratings {{f:lf_cadence}}", "refs": ["lf_cadence"]}, "cv": {"text": "Ratings {{f:cv_cadence}}", "refs": ["cv_cadence"]}}, "ask": "Is the cadence the same for vendors you do not pay to monitor?"},
     {"id": "free", "label": "Free access", "cells": {"lf": {"text": "Free plan: {{f:lf_free}}", "refs": ["lf_free"]}, "cv": null}, "ask": "What does a free account include?"},
-    {"id": "price", "label": "Public pricing", "cells": {"lf": {"text": "{{f:lf_no_price}}", "refs": ["lf_no_price"]}, "cv": null}, "ask": "Ask each vendor for a written quote."}
+    {"id": "price", "label": "How the price is set", "cells": {"lf": {"text": "{{f:lf_no_price}}", "refs": ["lf_no_price"]}, "cv": null}, "ask": "Ask each vendor for a written quote."}
   ]},
-  {"id": "faq", "type": "faq", "heading": "Questions buyers ask", "items": [
+  {"id": "faq", "type": "faq", "heading": "What buyers ask", "items": [
     {"q": "How often are ratings updated?", "a": [
       {"text": "{{v:lf}} ratings are {{f:lf_cadence}} for monitored organizations.", "refs": ["lf_cadence"]},
       {"text": "{{v:cv}} ratings are {{f:cv_cadence}}.", "refs": ["cv_cadence"]}

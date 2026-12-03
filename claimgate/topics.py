@@ -1,4 +1,4 @@
-"""Topic map: one row per buyer question, with every URL that already answers it and a decision.
+"""Topic map: one row per search intent, with every URL found for it and a decision.
 
 Inputs are sitemaps (an inventory of what exists, not proof of demand) and a small config:
 the brand, the aliases of vendor slugs, display names, and the editor's grouping of vendors
@@ -6,9 +6,11 @@ into product families. Search data (Search Console export or a keyword tool) plu
 join_search(): it never decides alone, it adds evidence to each row.
 
 Intents kept apart: brand vs competitor, competitor vs competitor, across categories, alternatives.
-Decisions: enrich (one page of yours already answers it), attach (several of your URLs answer it:
-pick one canonical), create (others answer it, you do not), check intent (the vendors sit in
-different groups, or the family is unknown, or the query is about your own brand).
+Decisions: enrich (one page of yours matches it), review related URLs (several of yours match it),
+potential new topic (others publish it, you do not, and the vendors share a family with your
+brand), check intent (the vendors sit in different groups, or outside your brand's families, or
+a family is unknown, or the query is about your own brand). Names come from URL slugs: whether a
+brand was renamed, merged or acquired is not checked.
 """
 from __future__ import annotations
 
@@ -17,7 +19,7 @@ import io
 import re
 import xml.etree.ElementTree as ET
 
-ENRICH, ATTACH, CREATE, CHECK = "Enrich existing page", "Attach to one canonical URL", "Create", "Check intent"
+ENRICH, ATTACH, CREATE, CHECK = "Enrich existing page", "Review related URLs", "Potential new topic", "Check intent"
 INTENTS = ("Brand vs competitor", "Competitor vs competitor", "Across categories", "Alternatives")
 
 
@@ -76,6 +78,7 @@ def build_topics(inventory: list[dict], cfg: dict) -> list[dict]:
     families = cfg.get("families", {})
     sites = {s["id"]: s for s in cfg["sites"]}
     canon = lambda v: aliases.get(v, v)
+    brand_fam = set(_fams(families.get(brand)) or [])
     name = lambda v: names.get(v) or " ".join(w.capitalize() for w in v.split("-"))
 
     topics: dict = {}
@@ -112,12 +115,13 @@ def build_topics(inventory: list[dict], cfg: dict) -> list[dict]:
             else:
                 intent = "Competitor vs competitor"
 
+        shared = set(fam[0]).intersection(*fam[1:]) if None not in fam else set()
         if len(own) >= 2:
             decision = ATTACH
-            why = f"{len(own)} URLs on {owner} answer this question; choose one as canonical and link the others to it."
+            why = f"{len(own)} URLs on {owner} match this intent; review whether they serve different searches before merging or linking them."
         elif len(own) == 1:
             decision = ENRICH
-            why = f"A page on {owner} already answers this question; add sources and dates to it rather than a second page."
+            why = f"A page on {owner} already matches this intent; add sources and dates to it rather than a second page."
         elif kind == "alternatives" and vs[0] == brand:
             decision = CHECK
             why = "The query is about the brand itself; decide with the team whether and where to answer it."
@@ -127,9 +131,12 @@ def build_topics(inventory: list[dict], cfg: dict) -> list[dict]:
         elif intent == "Across categories":
             decision = CHECK
             why = f"The vendors sit in different groups ({', '.join(fam[0])} / {', '.join(fam[1])}); confirm with search data that buyers compare them."
+        elif not (shared & brand_fam):
+            decision = CHECK
+            why = f"Outside the families set for {name(brand)} ({', '.join(sorted(brand_fam)) or 'none set'}); confirm with search data that its buyers ask this."
         else:
             decision = CREATE
-            why = f"Published by {', '.join(others)}; no page on {owner}."
+            why = f"Published by {', '.join(others)}; no page on {owner}; shares the {', '.join(sorted(shared & brand_fam))} family with {name(brand)}."
         rows.append({
             "question": question,
             "intent": intent,

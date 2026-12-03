@@ -15,6 +15,14 @@
   const PLACEHOLDER = /\{\{(f|v):([A-Za-z0-9_\-]+)\}\}/g;
   const CAP = /(?<![\w'])([A-Z][A-Za-z0-9&]*(?:[-'][A-Za-z0-9]+)*)/g;
   const STOPWORDS = new Set(['I', 'Q', 'FAQ', 'Exhibit', 'PDF', 'API']);
+  const LOWER = /(?<![\w'])([a-z][A-Za-z0-9&]*(?:[-'][A-Za-z0-9]+)*)/g;
+  const COMMON = new Set('a about according across after against all along also although among an and another any are around as ask at be because been before being between beyond both but by can could despite did do does during each either even every few for from had has have he her here his how however i if in instead into is it its just less like many may might more most must neither no none nor not now of on one only onto or other others our over per same several she should since so some still such than that the their them then there therefore these they this those though through thus to today toward towards under unlike until upon us via was we were what whereas when where whether which while who whom whose why will with within without would yet you your'.split(' '));
+
+  function ordinaryWords(texts) {
+    const out = new Set(COMMON);
+    for (const t of texts) for (const m of t.matchAll(LOWER)) out.add(m[1].toLowerCase());
+    return out;
+  }
 
   function normalize(text) {
     let t = '';
@@ -50,7 +58,7 @@
 
   function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
-  function checkSentence(where, s, factsAll, verdicts, vendors) {
+  function checkSentence(where, s, factsAll, verdicts, vendors, vocab) {
     const problems = [];
     const refs = s.refs || [];
     const editorial = !!s.editorial;
@@ -104,33 +112,52 @@
 
     const vendorWords = new Set();
     for (const vid in vendors) for (const w of vendors[vid].name.split(/\s+/)) vendorWords.add(w);
+    const quoteOf = {};
+    for (const f of cited) quoteOf[f.vendor] = (quoteOf[f.vendor] || '') + ' ' + f.quote + ' ' + f.value;
     const quoteText = cited.map(f => f.quote + ' ' + f.value).join(' ');
+    if (!vocab) vocab = ordinaryWords(Object.values(accepted).map(f => f.quote + ' ' + f.value).concat([text]));
+
+    if (!editorial && refs.length) {
+      const firsts = new Map();
+      for (const [p, vid] of spans) if (!firsts.has(vid)) firsts.set(vid, p);
+      const about = new Set(cited.map(f => f.vendor));
+      for (const vid of [...firsts.keys()].sort((a, b) => firsts.get(a) - firsts.get(b))) {
+        if (!about.has(vid)) { const name = vendors[vid].name; bad('names', `${name} is named, but no cited fact is about ${name}`); }
+      }
+    }
+
+    const hasWord = (word, pool) => new RegExp('(?<![\\w])' + escapeRe(word) + '(?![\\w])').test(pool);
     const run = [];
     const flush = () => {
-      if (run.length >= 2) {
+      if (run.length) {
+        const [, , cls, owner, firstWord] = run[0];
         const joined = text.slice(run[0][0], run[run.length - 1][1]);
-        if (!quoteText.includes(joined)) bad('names', `${joined} is not in a cited quote as written`);
+        if (cls === 'unknown') bad('names', `${joined} is not a vendor name and is not in a cited quote`);
+        else if (cls === 'foreign') {
+          const whose = [...new Set(cited.filter(f => hasWord(firstWord, f.quote + ' ' + f.value)).map(f => f.vendor))].sort();
+          bad('owner', `${joined} comes from a quote about ${whose.map(v => vendors[v].name).join(', ')}, but the sentence gives it to ${vendors[owner].name}`);
+        } else if (run.length >= 2 && !(owner ? (quoteOf[owner] || '') : quoteText).includes(joined)) {
+          bad('names', `${joined} is not in a cited quote as written`);
+        }
       }
       run.length = 0;
     };
-    let first = true;
     for (const m of text.matchAll(CAP)) {
       const word = m[1].replace(/'s$/, '');
-      const pre = text.slice(0, m.index).replace(/\s+$/, '');
-      if (first || /[.?!:]$/.test(pre) || pre === '') {
-        first = false;
-        if (!vendorWords.has(word) && !/[A-Z].*[A-Z]|\d/.test(word)) { flush(); continue; }
-      }
-      first = false;
-      if (STOPWORDS.has(word) || vendorWords.has(word)) { flush(); continue; }
+      const start = m.index;
+      const pre = text.slice(0, start).replace(/\s+$/, '');
+      const atStart = pre === '' || /[.?!:]$/.test(pre);
+      if (STOPWORDS.has(word) || vendorWords.has(word) || (atStart && vocab.has(word.toLowerCase()))) { flush(); continue; }
       if (word.length === 1 && quoteText.includes(word)) { flush(); continue; }
-      if (editorial || !new RegExp('(?<![\\w])' + escapeRe(word) + '(?![\\w])').test(quoteText)) {
-        bad('names', `${word} is not a vendor name and is not in a cited quote`);
-        flush();
-        continue;
-      }
-      if (run.length && text.slice(run[run.length - 1][1], m.index) !== ' ') flush();
-      run.push([m.index, m.index + word.length]);
+      const before = spans.filter(([p]) => p < start).map(([, v]) => v);
+      const owner = before.length ? before[before.length - 1] : null;
+      const pool = owner ? (quoteOf[owner] || '') : quoteText;
+      let cls;
+      if (editorial || !hasWord(word, quoteText)) cls = 'unknown';
+      else if (hasWord(word, pool)) cls = 'ok';
+      else cls = 'foreign';
+      if (run.length && (text.slice(run[run.length - 1][1], start) !== ' ' || run[run.length - 1][2] !== cls)) flush();
+      run.push([start, start + word.length, cls, owner, word]);
     }
     flush();
     return problems;
@@ -162,8 +189,13 @@
   }
 
   function checkProse(prose, factsAll, verdicts, vendors) {
+    const accepted = {};
+    for (const k in factsAll) if ((verdicts[k] || {}).status === 'accepted') accepted[k] = factsAll[k];
+    const sentences = [...iterSentences(prose)];
+    const vocab = ordinaryWords(Object.values(accepted).map(f => f.quote + ' ' + f.value)
+      .concat(sentences.map(([, s]) => expand(s.text, accepted, vendors))));
     let out = [];
-    for (const [where, s] of iterSentences(prose)) out = out.concat(checkSentence(where, s, factsAll, verdicts, vendors));
+    for (const [where, s] of sentences) out = out.concat(checkSentence(where, s, factsAll, verdicts, vendors, vocab));
     return out;
   }
 

@@ -8,7 +8,11 @@ Rules the collector enforces on itself:
 - only the path prefixes declared for a domain are fetched;
 - a hard cap bounds the total number of requests of a run;
 - the first 403, 429 or 503 from a domain stops all further requests to it, for good
-  (the stop is written to disk and survives later runs).
+  (the stop is written to disk and survives later runs);
+- redirects are never followed blindly: each hop is checked again (stop, scope, robots.txt)
+  before it is requested, and a hop that fails any check refuses the whole fetch;
+- a robots.txt that answers 5xx, or cannot be reached, counts as a refusal (RFC 9309: an
+  unreachable robots.txt means complete disallow); a 4xx robots.txt means no rules.
 No form is ever submitted and no protection is ever worked around: the collector only
 sends plain GET requests.
 """
@@ -23,9 +27,11 @@ import urllib.robotparser
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 STOP_STATUSES = (403, 429, 503)
+REDIRECTS = (301, 302, 303, 307, 308)
+MAX_HOPS = 5
 _TWO_PART_SUFFIXES = {"co.uk", "org.uk", "ac.uk", "com.au", "co.jp", "com.br", "co.nz", "co.in"}
 
 
@@ -44,10 +50,20 @@ class Response:
     final_url: str
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Hand every 3xx back to the collector, which checks the next hop itself."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def urllib_opener(url: str, headers: dict, timeout: float = 30.0) -> Response:
     req = urllib.request.Request(url, headers=headers, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with _OPENER.open(req, timeout=timeout) as r:
             return Response(r.status, {k.lower(): v for k, v in r.headers.items()}, r.read(), r.geturl())
     except urllib.error.HTTPError as e:
         body = e.read() if hasattr(e, "read") else b""
@@ -127,9 +143,18 @@ class Collector:
             return self._robots[host]
         cached = self.index.get(f"robots:{host}")
         if cached is None:
-            resp = self._send(f"{scheme}://{host}/robots.txt", "robots")
+            url = f"{scheme}://{host}/robots.txt"
+            resp = self._send(url, "robots")
+            hops = 0
+            # RFC 9309: follow up to five redirects for robots.txt itself (each hop still passes _send)
+            while resp.status in REDIRECTS and resp.headers.get("location") and hops < MAX_HOPS:
+                hops += 1
+                resp = self._send(urljoin(url, resp.headers["location"]), "robots")
             if resp.status == 0:
-                raise CollectionRefused(f"{scheme}://{host}/robots.txt", f"network error ({resp.headers.get('x-error', 'unknown')}); nothing fetched")
+                raise CollectionRefused(url, f"network error on robots.txt ({resp.headers.get('x-error', 'unknown')}); treated as a refusal")
+            if resp.status // 100 == 5 or resp.status in REDIRECTS:
+                # unreachable robots.txt: complete disallow; not cached, so a later run asks again
+                raise CollectionRefused(url, f"robots.txt answered HTTP {resp.status}; treated as a refusal (RFC 9309)")
             text = resp.body.decode("utf-8", "replace") if resp.status == 200 else ""
             cached = {"status": resp.status, "text": text}
             self.index[f"robots:{host}"] = cached
@@ -145,30 +170,48 @@ class Collector:
         return bool(prefixes) and any(parts.path.startswith(p) for p in prefixes)
 
     # ---- public API ------------------------------------------------------------
-    def fetch(self, url: str) -> dict:
-        """Return the cached record for url, fetching it at most once."""
-        if url in self.index:
-            return self.index[url]
+    def _admit(self, url: str, hop: int):
+        """Every check that must pass before a request to url is sent; hop > 0 for a redirect target."""
         parts = urlsplit(url)
         host = parts.netloc.lower()
+        what = "redirect target " if hop else ""
+        if parts.scheme not in ("http", "https"):
+            raise CollectionRefused(url, f"{what}is not an http(s) URL")
         if site_key(host) in self.stopped:
-            raise CollectionRefused(url, f"domain stopped after HTTP {self.stopped[site_key(host)]['status']}")
+            raise CollectionRefused(url, f"{what}domain stopped after HTTP {self.stopped[site_key(host)]['status']}")
         if not self.in_scope(url):
-            raise CollectionRefused(url, "outside the declared path scope")
+            raise CollectionRefused(url, f"{what}outside the declared path scope")
         rp = self._robots_for(host, parts.scheme)
         if not rp.can_fetch(self.user_agent, url):
-            raise CollectionRefused(url, "disallowed by robots.txt")
-        resp = self._send(url, "page")
+            raise CollectionRefused(url, f"{what}disallowed by robots.txt")
+
+    def fetch(self, url: str) -> dict:
+        """Return the cached record for url, fetching it at most once. Redirects are checked hop by hop."""
+        if url in self.index:
+            return self.index[url]
+        current, hop = url, 0
+        while True:
+            self._admit(current, hop)
+            resp = self._send(current, "page" if hop == 0 else "redirect")
+            if resp.status not in REDIRECTS:
+                break
+            location = resp.headers.get("location")
+            if not location:
+                raise CollectionRefused(current, f"HTTP {resp.status} without a Location header")
+            hop += 1
+            if hop > MAX_HOPS:
+                raise CollectionRefused(url, f"more than {MAX_HOPS} redirects")
+            current = urljoin(current, location)
         if resp.status == 0:
-            raise CollectionRefused(url, f"network error ({resp.headers.get('x-error', 'unknown')})")
+            raise CollectionRefused(current, f"network error ({resp.headers.get('x-error', 'unknown')})")
         if resp.status != 200:
-            raise CollectionRefused(url, f"HTTP {resp.status}")
+            raise CollectionRefused(current, f"HTTP {resp.status}")
         digest = hashlib.sha256(resp.body).hexdigest()
         path = self.cache_dir / "raw" / f"{digest}.bin"
         path.write_bytes(resp.body)
         rec = {
             "url": url,
-            "final_url": resp.final_url,
+            "final_url": current,
             "status": resp.status,
             "sha256": digest,
             "bytes": len(resp.body),

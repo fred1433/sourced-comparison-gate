@@ -48,16 +48,36 @@ def test_source_without_any_date_is_held(example):
 
 def test_published_date_needs_its_evidence_in_the_source(example):
     run = load_run(example)
-    run["sources"][3]["published_evidence"] = "Updated: June 9, 2026"
+    run["sources"][3]["updated_evidence"] = "Updated: June 9, 2026"
     _, rep = gate_of(example, run)
-    assert "published" not in rep["sources"]["cvguide"]["dates"]
-    assert rep["sources"]["cvguide"]["published_unverified"] == "2026-05-04"
+    assert "updated" not in rep["sources"]["cvguide"]["dates"]
+    assert rep["sources"]["cvguide"]["updated_unverified"] == "2026-05-04"
 
 
-def test_three_dates_kept_apart(example):
+def test_dates_kept_apart_by_kind(example):
     _, rep = gate_of(example)
-    assert rep["sources"]["cvguide"]["dates"] == {"published": "2026-05-04", "retrieved": "2026-12-01"}
-    assert rep["sources"]["lfplans"]["dates"] == {"retrieved": "2026-12-01"}
+    d = rep["sources"]["cvguide"]["dates"]
+    assert d["updated"] == "2026-05-04" and "published" not in d and d["saved"] == "2026-12-01" and "imported" in d
+    assert set(rep["sources"]["lfplans"]["dates"]) == {"saved", "imported"}
+    assert rep["sources"]["lf26"]["dates"]["document_year"] == "2026" and "published" not in rep["sources"]["lf26"]["dates"]
+
+
+def test_copyright_year_does_not_clear_the_recheck_flag(example):
+    run = load_run(example)
+    run["facts"].append({"id": "lf_feature", "vendor": "lf", "attribute": "cadence (handbook)", "value": "refreshed daily",
+                         "quote": "Ratings are refreshed daily for monitored organizations.", "source": "lf26", "kind": "feature"})
+    _, rep = gate_of(example, run)
+    assert rep["verdicts"]["lf_feature"]["status"] == "accepted" and rep["verdicts"]["lf_feature"]["recheck_before_publishing"] is True
+    assert rep["verdicts"]["cv_cadence"]["recheck_before_publishing"] is False  # the guide shows an update date
+
+
+def test_version_without_its_evidence_cannot_supersede(example):
+    run = load_run(example)
+    for f in run["facts"]:
+        if f["id"] == "lf_ratio_2026":
+            f["version_evidence"] = "Handbook, fourth edition"
+    _, rep = gate_of(example, run)
+    assert rep["verdicts"]["lf_ratio_2022"]["code"] == "conflict" and rep["verdicts"]["lf_ratio_2026"]["code"] == "conflict"
 
 
 def test_quote_not_verbatim_is_held(example):

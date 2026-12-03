@@ -16,6 +16,7 @@ import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .collect import CollectionRefused, Collector, counts_by_domain
 from .gate import run_gate
@@ -70,10 +71,12 @@ def cmd_import(run, base, args):
         raw = path.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
         (cache / "raw" / f"{digest}.bin").write_bytes(raw)
+        # two moments kept apart: the day the reviewer saved the copy (from the run file) and the import
+        saved = imp.get("saved_on") or (imp.get("retrieved_at") or "")[:10] or None
         index[imp["url"]] = {
             "url": imp["url"], "final_url": imp["url"], "status": 200, "sha256": digest, "bytes": len(raw),
             "content_type": imp.get("content_type", "text/html"), "http_last_modified": None,
-            "retrieved_at": imp.get("retrieved_at") or datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "saved_on": saved, "imported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "file": f"raw/{digest}.bin", "provenance": imp.get("provenance", "local copy"),
         }
         print("frozen ", imp["url"], digest[:12])
@@ -157,11 +160,11 @@ def cmd_build(run, base, args):
         copies = [s for s in own if s.get("provenance") and "file" in s]
         refusal = ""
         if hits:
-            sites = " and ".join(site for site, _ in hits)
+            hosts = " and ".join(urlsplit(info["url"]).netloc for _, info in hits)
             codes = "/".join(sorted({str(info["status"]) for _, info in hits}))
             day = datetime.fromisoformat(hits[0][1]["at"]).strftime("%-d %b %Y")
             verb = "answered" if len(hits) == 1 else "both answered"
-            refusal = f"{sites} {verb} HTTP {codes} on {day}"
+            refusal = f"{hosts} {verb} HTTP {codes} to the collector"
         if copies:
             by_prov: dict = {}
             for s in copies:
@@ -172,13 +175,13 @@ def cmd_build(run, base, args):
                 said.append(f"{'the page' if n == 1 else f'the {n} pages'} cited here {'was' if n == 1 else 'were'} {prov}")
             note = "; ".join(said)
             note = note[0].upper() + note[1:] + (f" ({refusal})." if refusal else ".")
-            imported[vid] = note + " Each copy was frozen on import with its own fingerprint and retrieval date, then checked by the same gate."
+            imported[vid] = note + " Each copy was frozen on import with its own fingerprint, the day it was saved and the day it was imported, then checked by the same gate."
         elif hits and not any("file" in s for s in own):
             not_collected[vid] = {
                 "short": f"Not collected (HTTP {codes}, {day})",
-                "long": f"not collected. {refusal} to the collector, so every claim about this vendor is held until a source is frozen.",
+                "long": f"not collected. {refusal} on {day}, so every claim about this vendor is held until a source is frozen.",
             }
-    page = render(prose, run, report, texts, not_collected, imported)
+    page = render(prose, run, report, texts, not_collected)
     out = Path(args.outdir)
     out.mkdir(parents=True, exist_ok=True)
     (out / "article.html").write_text(page["html"])

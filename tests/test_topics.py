@@ -3,7 +3,7 @@ import json
 import subprocess
 import sys
 
-from claimgate.topics import ATTACH, CHECK, CREATE, ENRICH, join_search
+from claimgate.topics import ATTACH, CHECK, CREATE, ENRICH, build_topics, join_search
 from conftest import ROOT
 
 
@@ -64,3 +64,16 @@ def test_vendors_in_two_families_share_ground(example, tmp_path):
     rows = rows_of(example, tmp_path)
     assert rows["How do Lanternfish and Gullwing differ?"]["intent"] == "Brand vs competitor"
     assert rows["How do Lanternfish and Gullwing differ?"]["decision"] == CREATE
+
+
+def test_a_pair_outside_the_brands_families_is_not_a_new_topic():
+    cfg = {"brand": "lanternfish", "families": {"lanternfish": ["Security ratings"], "corvid-assure": ["Security ratings"],
+                                                 "gullwing": ["Threat intelligence"], "osprey": ["Threat intelligence"]},
+           "sites": [{"id": "m", "name": "Meridian Compare", "patterns": [{"kind": "pair", "regex": "/compare/(?P<a>[a-z-]+?)-vs-(?P<b>[a-z-]+)$"}]}]}
+    inv = [{"site": "m", "url": "https://meridian.example/compare/gullwing-vs-osprey"},
+           {"site": "m", "url": "https://meridian.example/compare/corvid-assure-vs-pinecrest"}]
+    cfg["families"]["pinecrest"] = ["Security ratings"]
+    rows = {r["question"]: r for r in build_topics(inv, cfg)}
+    assert rows["How do Gullwing and Osprey differ?"]["decision"] == CHECK
+    assert "Outside the families set for Lanternfish" in rows["How do Gullwing and Osprey differ?"]["why"]
+    assert rows["How do Corvid Assure and Pinecrest differ?"]["decision"] == CREATE == "Potential new topic"

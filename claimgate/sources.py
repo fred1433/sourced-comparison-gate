@@ -1,11 +1,15 @@
 """Frozen sources: text extraction, normalisation, fingerprints and the three dates.
 
 A frozen source is the exact bytes the collector received, named by their SHA-256.
-Three dates are kept apart, because they mean different things:
-- published: a date the document itself displays (with the words that show it);
+Dates are kept apart by kind, because they mean different things:
+- published: a publication date the document itself displays (with the words that show it);
+- updated: an update date the document displays ("Updated: ..."), never read as a publication date;
+- document_year: a copyright year printed on the document; shown, but it dates nothing else;
 - lastmod: the date the publisher's sitemap gives for the URL;
-- retrieved: when the collector froze the bytes.
-A source with none of the three has no date, and the gate holds what rests on it.
+- retrieved: when the collector froze the bytes;
+- saved / imported: for a copy a reviewer saved, the day it was saved and the day it was imported.
+A source with no published, updated, lastmod, retrieved, saved or imported date has no date,
+and the gate holds what rests on it.
 """
 from __future__ import annotations
 
@@ -92,24 +96,42 @@ def contains(haystack: str, needle: str) -> bool:
     return normalize(needle) in normalize(haystack)
 
 
-def excerpt(text: str, quote: str, around: int = 70) -> str:
-    """The sentence that holds the quote, with at most `around` characters of context each side,
-    cut at sentence ends when there are any, else at word boundaries. Raises if the quote is absent."""
+def excerpt_bounds(text: str, quote: str, around: int = 70) -> tuple[str, bool, bool]:
+    """The sentence that holds the quote, and whether it was cut before or after.
+
+    The start goes back to the beginning of the sentence when one begins within 3 x `around`
+    characters, else to a word boundary `around` characters before (cut). The end stops at the
+    first sentence end within 3 x `around` characters after the quote, else at a word boundary
+    (cut). Raises if the quote is absent."""
     t, q = normalize(text), normalize(quote)
     i = t.find(q)
     if i < 0:
         raise ValueError("quote not in text")
     j = i + len(q)
-    a = max(0, i - around)
+    a = max(0, i - around * 3)
     head = t[a:i]
-    k = max(head.rfind(". "), head.rfind("? "), head.rfind("! "))
+    # a sentence end is a stop followed by a space and a capital, digit or opening quote (not a dot leader)
+    starts = [m.end() for m in re.finditer(r"[.?!] (?=[A-Z0-9\"'(])", head)]
+    k = starts[-1] if starts else -1
+    cut_before = False
     if k >= 0:
-        a += k + 2
+        a += k
+    elif a == 0:
+        pass
     else:
+        a = max(0, i - around)
         while a > 0 and t[a - 1] != " ":
             a -= 1
+        # skip leading tokens with no letter in them (dot leaders, page numbers, separators)
+        while a < i:
+            nxt = t.find(" ", a)
+            if nxt < 0 or nxt >= i or re.search(r"[A-Za-z]", t[a:nxt]):
+                break
+            a = nxt + 1
+        cut_before = a > 0
     window = t[j:j + around * 3]
     ends = [m.start() for m in re.finditer(r"[.?!](?= |$)", window)]
+    cut_after = False
     if q.endswith((".", "?", "!")):
         b = j
     elif ends:
@@ -118,16 +140,24 @@ def excerpt(text: str, quote: str, around: int = 70) -> str:
         b = min(len(t), j + around)
         while b < len(t) and t[b] != " ":
             b += 1
-    return t[a:b].strip()
+        cut_after = b < len(t)
+    return t[a:b].strip(), cut_before, cut_after
+
+
+def excerpt(text: str, quote: str, around: int = 70) -> str:
+    return excerpt_bounds(text, quote, around)[0]
+
+
+DATE_KINDS = ("published", "updated", "document_year", "lastmod")
 
 
 def source_dates(src: dict) -> dict:
     """The dates a source carries, by kind; missing kinds are absent from the result."""
-    out = {}
-    if src.get("published"):
-        out["published"] = src["published"]
-    if src.get("lastmod"):
-        out["lastmod"] = src["lastmod"]
+    out = {k: src[k] for k in DATE_KINDS if src.get(k)}
     if src.get("retrieved_at"):
         out["retrieved"] = src["retrieved_at"][:10]
+    if src.get("saved_on"):
+        out["saved"] = src["saved_on"][:10]
+    if src.get("imported_at"):
+        out["imported"] = src["imported_at"][:10]
     return out

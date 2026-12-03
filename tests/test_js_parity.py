@@ -27,6 +27,11 @@ CASES = [
     ("Corvid Assure gives {{f:lf_free}}.", ["lf_free"], False),
     ("The Forever Free plan gives {{f:lf_free}}.", ["lf_free"], False),
     ("The Free Forever plan gives {{f:lf_free}}.", ["lf_free"], False),
+    ("{{v:lf}} is {{f:lf_ratio_2026}} more accurate than {{v:cv}}.", ["lf_ratio_2026"], False),
+    ("{{v:lf}} is checked by the Halden Risk Institute.", ["cv_verifier"], False),
+    ("Halvorsen ranks {{v:cv}} first.", [], True),
+    ("Halvorsen ranks {{v:cv}} ratings from {{f:cv_scale}}.", ["cv_scale"], False),
+    ("Ratings at {{v:cv}} run from {{f:cv_scale}}.", ["cv_scale"], False),
 ]
 
 

@@ -33,7 +33,7 @@ def test_number_changed_after_expansion_is_blocked(ctx):
 
 def test_invented_product_name_is_blocked(ctx):
     p = one(ctx, "Lanternfish Vendor Shield gives a letter grade from {{f:lf_grades}}.", ["lf_grades"])
-    assert codes(p) == ["names"] and {"Vendor", "Shield"} <= {x["detail"].split()[0] for x in p}
+    assert codes(p) == ["names"] and p[0]["detail"].startswith("Vendor Shield is not a vendor name")
 
 
 def test_real_product_name_from_the_quote_passes(ctx):
@@ -99,9 +99,34 @@ def test_two_cited_ranges_recombined_are_blocked(ctx):
 
 def test_value_without_a_number_given_to_the_wrong_vendor_is_blocked(ctx):
     p = one(ctx, "Corvid Assure gives {{f:lf_free}}.", ["lf_free"])
-    assert codes(p) == ["owner"] and "lf_free" in p[0]["detail"]
+    assert "owner" in codes(p) and any("lf_free" in x["detail"] for x in p)
 
 
 def test_names_from_one_quote_glued_into_a_new_name_are_blocked(ctx):
     p = one(ctx, "The Forever Free plan gives {{f:lf_free}}.", ["lf_free"])
     assert codes(p) == ["names"] and "as written" in p[0]["detail"]
+
+
+# the three sentences a reviewer wrote against the real run, rebuilt on fictional vendors
+def test_comparative_with_a_vendor_no_cited_fact_is_about_is_blocked(ctx):
+    p = one(ctx, "{{v:lf}} is {{f:lf_ratio_2026}} more accurate than {{v:cv}}.", ["lf_ratio_2026"])
+    assert codes(p) == ["names"] and "Corvid Assure is named, but no cited fact is about Corvid Assure" in p[0]["detail"]
+
+
+def test_a_name_from_one_vendors_quote_given_to_another_is_blocked(ctx):
+    p = one(ctx, "{{v:lf}} is checked by the Halden Risk Institute.", ["cv_verifier"])
+    found = {(x["code"], x["detail"]) for x in p}
+    assert ("names", "Lanternfish is named, but no cited fact is about Lanternfish") in found
+    assert ("owner", "Halden Risk Institute comes from a quote about Corvid Assure, but the sentence gives it to Lanternfish") in found
+
+
+def test_a_name_at_the_start_of_a_sentence_is_checked(ctx):
+    assert codes(one(ctx, "Halvorsen ranks {{v:cv}} first.", editorial=True)) == ["names"]
+    assert codes(one(ctx, "Halvorsen ranks {{v:cv}} ratings from {{f:cv_scale}}.", ["cv_scale"])) == ["names"]
+    # an ordinary word opening a sentence stays allowed
+    assert one(ctx, "Ratings at {{v:cv}} run from {{f:cv_scale}}.", ["cv_scale"]) == []
+
+
+def test_relation_between_two_true_facts_is_not_seen(ctx):
+    """Documented limit: each figure is cited and sits in its value; the relation drawn between them is not checked."""
+    assert one(ctx, "{{v:lf}} gives a letter grade from {{f:lf_grades}}, set by its {{f:lf_ratio_2026}} incident ratio.", ["lf_grades", "lf_ratio_2026"]) == []

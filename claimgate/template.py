@@ -11,7 +11,7 @@ import json
 
 from .gate import ACCEPTED
 from .prose import expand
-from .sources import excerpt, normalize, sha256
+from .sources import excerpt_bounds, normalize, sha256
 
 NOT_DOCUMENTED = "Not documented in the sources reviewed."
 
@@ -35,12 +35,13 @@ class Exhibits:
         src = self.report["sources"][f["source"]]
         v = self.report["verdicts"][fact_id]
         third_party_price = v["code"] == "third_party_price"
+        cut = (False, False)
         if v["code"] in ("not_collected", "not_frozen", "no_date", "quote_missing", "changed_after_freeze") or f["source"] not in self.texts:
             ex = None
         elif third_party_price or f.get("kind") == "absence":
             ex = normalize(f["quote"])
         else:
-            ex = excerpt(self.texts[f["source"]], f["quote"])
+            ex, *cut = excerpt_bounds(self.texts[f["source"]], f["quote"])
         return {
             "n": self.number(fact_id) if v["status"] == ACCEPTED else None,
             "fact": fact_id,
@@ -53,12 +54,16 @@ class Exhibits:
             "quote": normalize(f["quote"]) or None,
             "pattern": f.get("pattern"),
             "excerpt": ex,
+            # the excerpt was cut inside a sentence (show an ellipsis there); not part of the hashed text
+            "excerpt_cut": {"before": bool(cut[0]), "after": bool(cut[1])},
+            # two fingerprints: the whole frozen file (re-hashed by the gate at build), and the excerpt
+            # (re-hashed wherever gate.js runs)
             "excerpt_sha256": sha256(ex) if ex is not None else None,
             "source": {
                 "id": f["source"], "title": src["title"], "url": src["url"],
                 "publisher": self.vendors.get(src["publisher"], {}).get("name", src["publisher"]),
                 "sha256": src.get("sha256"), "dates": src.get("dates", {}),
-                "published_evidence": src.get("published_evidence"),
+                "evidence": {k: src.get(f"{k}_evidence") for k in ("published", "updated", "document_year") if k in src.get("dates", {})},
                 "provenance": src.get("provenance"),
             },
         }
@@ -78,10 +83,10 @@ def _cites_vendor(sentences, facts, vid) -> bool:
     return any(facts.get(r, {}).get("vendor") == vid for s in sentences for r in s.get("refs", []))
 
 
-def render(prose: dict, run: dict, report: dict, texts: dict, not_collected: dict, imported: dict | None = None) -> dict:
+def render(prose: dict, run: dict, report: dict, texts: dict, not_collected: dict) -> dict:
     """not_collected: vendor id -> {"short", "long"} code-written texts for vendors whose sources were refused
-    and never frozen. imported: vendor id -> code-written note on the copies a reviewer saved for that vendor."""
-    imported = imported or {}
+    and never frozen. Copies a reviewer saved carry their provenance on each exhibit; the note that sums
+    them up goes to page.json, for the page's method section, not into the draft."""
     vendors = run["vendors"]
     facts = {f["id"]: f for f in run["facts"]}
     accepted = {k: f for k, f in facts.items() if report["verdicts"][k]["status"] == ACCEPTED}
@@ -101,8 +106,6 @@ def render(prose: dict, run: dict, report: dict, texts: dict, not_collected: dic
             parts.append(f'<p class="draft-dek">{_esc(meta)}</p>')
             for vid, note in not_collected.items():
                 parts.append(f'<p class="held-note held-lead" data-vendor="{_esc(vid)}"><b>{_esc(vendors[vid]["name"])}:</b> {_esc(note["long"])}</p>')
-            for vid, note in imported.items():
-                parts.append(f'<p class="source-note" data-vendor="{_esc(vid)}"><b>{_esc(vendors[vid]["name"])}:</b> {_esc(note)}</p>')
         elif t == "question":
             parts.append(f'<h2 class="q" id="{_esc(b["id"])}">{_esc(exp(b["text"]))}</h2>')
         elif t == "answer":

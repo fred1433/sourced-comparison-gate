@@ -7,7 +7,8 @@ texts are written here, by code, never by a model.
 Checks, in order, for each fact:
   1. its source was frozen, by the collector or by `import` of a copy a reviewer saved; a source
      on a domain the collector stopped on, with no frozen copy, is "not collected";
-  2. its source carries at least one date (published, sitemap lastmod or retrieval);
+  2. its source carries at least one date (published, updated, sitemap lastmod, retrieval, or the
+     saved and imported days of a reviewer's copy); a copyright year alone dates nothing;
   3. the frozen bytes still hash to the fingerprint recorded at freeze time;
   4. the quote is found verbatim in the frozen text;
   5. the source is published by the vendor the fact is about (otherwise third-party: excluded);
@@ -15,8 +16,12 @@ Checks, in order, for each fact:
   7. for an absence fact, the pattern does not occur anywhere in the frozen text.
 Then, field by field over the facts still standing:
   8. two values for the same vendor and attribute from documents of different versions:
-     the older is EXCLUDED as superseded;
+     the older is EXCLUDED as superseded. A version is a label ("Scoring 3.0"), with an optional
+     `version_rank` to order labels that do not sort as text, and an optional `version_evidence`
+     that must be found in the fact's own source, else the version is ignored;
   9. two values for the same vendor and attribute with no version to order them: all HELD.
+Facts about features, prices or absences whose source shows no published or updated date of its
+own are flagged "recheck before publishing"; a copyright year does not clear the flag.
 """
 from __future__ import annotations
 
@@ -38,7 +43,7 @@ REASONS = {
     "third_party": "Third-party claim excluded: {publisher} is not the vendor it describes.",
     "third_party_price": "Third-party price estimate excluded; the figure is not reproduced.",
     "absence_contradicted": "Absence not confirmed: the pattern occurs in the frozen source.",
-    "superseded": "Superseded: {newer} gives {newer_value} for the same field.",
+    "superseded": "Superseded by {newer}, version {version}, which gives {newer_value} for the same field.",
     "conflict": "Held: the official sources give {values} for the same field.",
 }
 
@@ -90,15 +95,20 @@ def run_gate(run: dict, frozen: dict, cache_dir: Path, stopped: dict | None = No
     texts: dict = {}
     verdicts = {}
 
+    def text_of(sid):
+        if sid not in texts:
+            src = sources[sid]
+            texts[sid] = extract_text((Path(cache_dir) / src["file"]).read_bytes(), src.get("content_type", ""))
+        return texts[sid]
+
     for sid, s in sources.items():
         rec = frozen.get(s["url"])
         if rec:
-            s.update({k: rec[k] for k in ("sha256", "retrieved_at", "file", "content_type", "http_last_modified", "provenance") if k in rec})
-        if s.get("published") and "file" in s:
-            text = extract_text((Path(cache_dir) / s["file"]).read_bytes(), s.get("content_type", ""))
-            texts[sid] = text
-            if not contains(text, s.get("published_evidence", "\x00")):
-                s["published_unverified"] = s.pop("published")
+            s.update({k: rec[k] for k in ("sha256", "retrieved_at", "saved_on", "imported_at", "file", "content_type", "http_last_modified", "provenance") if k in rec})
+        for kind in ("published", "updated", "document_year"):
+            # a date the document displays counts only if the words that show it are in the frozen copy
+            if s.get(kind) and ("file" not in s or not contains(text_of(sid), s.get(f"{kind}_evidence", "\x00"))):
+                s[f"{kind}_unverified"] = s.pop(kind)
         s["dates"] = source_dates(s)
 
     def verdict(f, status, code, **kw):
@@ -113,7 +123,7 @@ def run_gate(run: dict, frozen: dict, cache_dir: Path, stopped: dict | None = No
         if site:
             verdict(f, HELD, "not_collected", http=stopped[site]["status"])
             continue
-        if not s.get("dates"):
+        if not set(s.get("dates", {})) - {"document_year"}:
             verdict(f, HELD, "no_date")
             continue
         if "file" not in s:
@@ -124,9 +134,7 @@ def run_gate(run: dict, frozen: dict, cache_dir: Path, stopped: dict | None = No
         if got != s["sha256"]:
             verdict(f, HELD, "changed_after_freeze", got=got[:12], want=s["sha256"][:12])
             continue
-        if f["source"] not in texts:
-            texts[f["source"]] = extract_text(raw, s.get("content_type", ""))
-        text = texts[f["source"]]
+        text = text_of(f["source"])
         if f.get("kind") == "absence":
             if re.search(f["pattern"], normalize(text)):
                 verdict(f, HELD, "absence_contradicted")
@@ -153,6 +161,14 @@ def run_gate(run: dict, frozen: dict, cache_dir: Path, stopped: dict | None = No
                 continue
         verdict(f, ACCEPTED, "ok")
 
+    # versions: a label, an optional rank, and evidence that must be in the fact's own source
+    def version_key(f):
+        if not f.get("version"):
+            return None
+        if f.get("version_evidence") and not contains(text_of(f["source"]), f["version_evidence"]):
+            return None
+        return float(f["version_rank"]) if f.get("version_rank") is not None else str(f["version"])
+
     # field by field: same vendor, same attribute, different values
     by_field: dict = {}
     for f in run["facts"]:
@@ -164,15 +180,18 @@ def run_gate(run: dict, frozen: dict, cache_dir: Path, stopped: dict | None = No
             by_value.setdefault(normalize(f["value"]).lower(), []).append(f)
         if len(by_value) < 2:
             continue
-        newest_of = {val: max((str(f["version"]) for f in fs if f.get("version")), default=None) for val, fs in by_value.items()}
-        stamps = list(newest_of.values())
-        if None not in stamps and len(set(stamps)) == len(stamps):
-            winner = max(by_value, key=lambda val: newest_of[val])
-            ref = max((f for f in by_value[winner] if f.get("version")), key=lambda f: str(f["version"]))
+        newest_of = {}
+        for val, fs in by_value.items():
+            keys = [(version_key(f), f) for f in fs if version_key(f) is not None]
+            newest_of[val] = max(keys, key=lambda kf: kf[0]) if keys and len({type(k) for k, _ in keys}) == 1 else None
+        stamps = [nf[0] if nf else None for nf in newest_of.values()]
+        if None not in stamps and len({type(x) for x in stamps}) == 1 and len(set(stamps)) == len(stamps):
+            winner = max(by_value, key=lambda val: newest_of[val][0])
+            ref = newest_of[winner][1]
             for val, fs in by_value.items():
                 if val != winner:
                     for f in fs:
-                        verdict(f, EXCLUDED, "superseded", newer=sources[ref["source"]]["title"], newer_value=ref["value"])
+                        verdict(f, EXCLUDED, "superseded", newer=sources[ref["source"]]["title"], version=ref["version"], newer_value=ref["value"])
         else:
             listed = " and ".join(sorted({f["value"] for f in group}))
             for f in group:
@@ -180,7 +199,8 @@ def run_gate(run: dict, frozen: dict, cache_dir: Path, stopped: dict | None = No
 
     for f in run["facts"]:
         v = verdicts[f["id"]]
-        v["recheck_before_publishing"] = f.get("kind") in ("price", "feature", "absence") and "published" not in sources.get(f["source"], {}).get("dates", {})
+        dates = sources.get(f["source"], {}).get("dates", {})
+        v["recheck_before_publishing"] = f.get("kind") in ("price", "feature", "absence") and not ({"published", "updated"} & set(dates))
     return {"verdicts": verdicts, "sources": sources}
 
 

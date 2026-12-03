@@ -6,7 +6,7 @@ import sys
 from conftest import ROOT, gate_of, load_run
 
 CORVID = "https://corvid.example/guides/complete-guide-to-ratings"
-PROVENANCE = "saved from a browser by a reviewer on 1 Dec 2026, the collector was refused"
+PROVENANCE = "saved from a browser by a reviewer on 1 Dec 2026 after the collector was refused"
 REFUSED = {"corvid.example": {"at": "2026-12-01T08:59:00+00:00", "status": 403, "url": CORVID}}
 
 
@@ -25,10 +25,11 @@ def with_provenance(example):
     return run
 
 
-def test_import_records_provenance_and_retrieval_date(example):
+def test_import_records_provenance_and_keeps_saved_and_imported_apart(example):
     with_provenance(example)
     rec = json.loads((example / "cache" / "index.json").read_text())[CORVID]
-    assert rec["provenance"] == PROVENANCE and rec["retrieved_at"].startswith("2026-12-01")
+    assert rec["provenance"] == PROVENANCE and rec["saved_on"] == "2026-12-01"
+    assert "retrieved_at" not in rec and rec["imported_at"][:4].isdigit()
     _, rep = gate_of(example)
     assert rep["sources"]["cvguide"]["provenance"] == PROVENANCE
 
@@ -53,7 +54,8 @@ def test_build_replaces_the_not_collected_banner_with_a_provenance_note(example,
     page = json.loads((tmp_path / "out" / "page.json").read_text())
     assert "Not collected" not in html and "not-collected" not in html
     assert "cv" in page["imported"] and "cv" not in page["not_collected"]
-    assert PROVENANCE in page["imported"]["cv"] and "HTTP 403" in page["imported"]["cv"]
+    assert PROVENANCE in page["imported"]["cv"] and "corvid.example answered HTTP 403" in page["imported"]["cv"]
+    assert PROVENANCE not in html  # the note goes to the method section, not into the draft
     assert any(e["source"]["provenance"] == PROVENANCE for e in page["exhibits"])
 
 

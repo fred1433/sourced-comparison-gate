@@ -12,8 +12,8 @@ class FakeWeb:
 
     def __call__(self, url, headers):
         self.calls.append((url, headers))
-        status, body = self.pages.get(url, (404, b""))
-        return Response(status, {"content-type": "text/html"}, body, url)
+        status, body, *extra = self.pages.get(url, (404, b""))
+        return Response(status, {"content-type": "text/html", **(extra[0] if extra else {})}, body, url)
 
 
 def make(tmp_path, web, **kw):
@@ -110,3 +110,46 @@ def test_network_error_refuses_without_stopping(tmp_path):
     with pytest.raises(CollectionRefused, match="network error"):
         c.fetch("https://vendor.example/a")
     assert c.stopped == {}
+
+
+def test_redirect_to_a_disallowed_path_is_refused(tmp_path):
+    web = FakeWeb({"https://vendor.example/robots.txt": (200, ROBOTS),
+                   "https://vendor.example/a": (302, b"", {"location": "/private/x"}),
+                   "https://vendor.example/private/x": (200, b"secret")})
+    c = make(tmp_path, web)
+    with pytest.raises(CollectionRefused, match="redirect target disallowed by robots.txt"):
+        c.fetch("https://vendor.example/a")
+    assert "https://vendor.example/private/x" not in [u for u, _ in web.calls]
+    assert "https://vendor.example/a" not in c.index
+
+
+def test_redirect_out_of_scope_is_refused(tmp_path):
+    web = FakeWeb({"https://vendor.example/robots.txt": (200, b""),
+                   "https://vendor.example/docs/a": (301, b"", {"location": "https://vendor.example/pricing/"}),
+                   "https://vendor.example/pricing/": (200, b"x")})
+    c = make(tmp_path, web, scopes={"vendor.example": ["/docs/"]})
+    with pytest.raises(CollectionRefused, match="redirect target outside the declared path scope"):
+        c.fetch("https://vendor.example/docs/a")
+    assert [u for u, _ in web.calls] == ["https://vendor.example/robots.txt", "https://vendor.example/docs/a"]
+
+
+def test_redirect_inside_scope_is_followed_and_recorded(tmp_path):
+    web = FakeWeb({"https://vendor.example/robots.txt": (200, ROBOTS),
+                   "https://vendor.example/a": (302, b"", {"location": "/b"}),
+                   "https://vendor.example/b": (200, b"<p>b</p>")})
+    rec = make(tmp_path, web).fetch("https://vendor.example/a")
+    assert rec["final_url"] == "https://vendor.example/b" and rec["status"] == 200
+
+
+def test_robots_txt_server_error_is_a_refusal(tmp_path):
+    web = FakeWeb({"https://vendor.example/robots.txt": (502, b"oops"), "https://vendor.example/a": (200, b"x")})
+    c = make(tmp_path, web)
+    with pytest.raises(CollectionRefused, match="robots.txt answered HTTP 502; treated as a refusal"):
+        c.fetch("https://vendor.example/a")
+    assert [u for u, _ in web.calls] == ["https://vendor.example/robots.txt"]
+    assert "robots:vendor.example" not in c.index  # not cached: a later run asks again
+
+
+def test_robots_txt_not_found_means_no_rules(tmp_path):
+    web = FakeWeb({"https://vendor.example/a": (200, b"x")})
+    assert make(tmp_path, web).fetch("https://vendor.example/a")["status"] == 200
