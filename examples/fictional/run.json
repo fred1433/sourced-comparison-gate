@@ -1,0 +1,65 @@
+{
+  "cache_dir": "cache",
+  "prose": "prose.json",
+  "collect": {
+    "user_agent": "claim-source-check/0.1 (bounded research crawler; obeys robots.txt)",
+    "delay": 4.0,
+    "cap": 40,
+    "scopes": {"lanternfish.example": ["/docs/", "/plans/"], "corvid.example": ["/guides/"], "meridian.example": ["/compare/", "/sitemap"]}
+  },
+  "imports": [
+    {"url": "https://lanternfish.example/docs/how-scoring-works-2022.html", "path": "sources/lanternfish-method-2022.html", "retrieved_at": "2026-12-01T09:00:00+00:00"},
+    {"url": "https://lanternfish.example/docs/methodology-handbook-2026.html", "path": "sources/lanternfish-method-2026.html", "retrieved_at": "2026-12-01T09:00:05+00:00"},
+    {"url": "https://lanternfish.example/plans/", "path": "sources/lanternfish-plans.html", "retrieved_at": "2026-12-01T09:00:10+00:00"},
+    {"url": "https://corvid.example/guides/complete-guide-to-ratings", "path": "sources/corvid-guide.html", "retrieved_at": "2026-12-01T09:00:15+00:00"},
+    {"url": "https://meridian.example/compare/corvid-assure-vs-lanternfish", "path": "sources/meridian-compare.html", "retrieved_at": "2026-12-01T09:00:20+00:00"},
+    {"url": "https://meridian.example/sitemap-compare.xml", "path": "sources/meridian-sitemap.xml", "content_type": "application/xml", "retrieved_at": "2026-12-01T09:00:25+00:00"},
+    {"url": "https://lanternfish.example/page-sitemap.xml", "path": "sources/lanternfish-sitemap.xml", "content_type": "application/xml", "retrieved_at": "2026-12-01T09:00:30+00:00"}
+  ],
+  "vendors": {
+    "lf": {"name": "Lanternfish", "domains": ["lanternfish.example"]},
+    "cv": {"name": "Corvid Assure", "domains": ["corvid.example"]},
+    "mc": {"name": "Meridian Compare", "domains": ["meridian.example"]}
+  },
+  "sources": [
+    {"id": "lf22", "url": "https://lanternfish.example/docs/how-scoring-works-2022.html", "publisher": "lf", "title": "How Lanternfish scoring works (2022)", "published": "2022", "published_evidence": "©2022 Lanternfish Inc."},
+    {"id": "lf26", "url": "https://lanternfish.example/docs/methodology-handbook-2026.html", "publisher": "lf", "title": "Lanternfish Methodology Handbook (2026)", "published": "2026", "published_evidence": "©2026 Lanternfish Inc."},
+    {"id": "lfplans", "url": "https://lanternfish.example/plans/", "publisher": "lf", "title": "Lanternfish plans"},
+    {"id": "cvguide", "url": "https://corvid.example/guides/complete-guide-to-ratings", "publisher": "cv", "title": "The complete guide to Corvid Assure ratings", "published": "2026-05-04", "published_evidence": "Updated: May 4, 2026"},
+    {"id": "mc", "url": "https://meridian.example/compare/corvid-assure-vs-lanternfish", "publisher": "mc", "title": "Corvid Assure vs Lanternfish (third party)"}
+  ],
+  "facts": [
+    {"id": "lf_scale", "vendor": "lf", "attribute": "rating scale", "value": "0 to 100", "quote": "Lanternfish reports every rating on a scale of 0 to 100 with a letter grade.", "source": "lf22", "kind": "methodology"},
+    {"id": "lf_grades", "vendor": "lf", "attribute": "grade bands", "value": "A (90-100) to F (below 60)", "quote": "a letter grade from A (90-100) to F (below 60)", "source": "lf26", "kind": "methodology"},
+    {"id": "lf_ratio_2022", "vendor": "lf", "attribute": "F vs A incident likelihood", "value": "6.1x", "version": "2022", "quote": "organizations graded F were 6.1x more likely to report an incident than organizations graded A", "source": "lf22", "kind": "methodology"},
+    {"id": "lf_ratio_2026", "vendor": "lf", "attribute": "F vs A incident likelihood", "value": "9.4x", "version": "2026", "quote": "Organizations graded F show a 9.4x higher likelihood of a reported incident than organizations graded A.", "source": "lf26", "kind": "methodology"},
+    {"id": "lf_families", "vendor": "lf", "attribute": "signal groups", "value": "8 signal families", "quote": "computed from 8 signal families", "source": "lf26", "kind": "methodology"},
+    {"id": "lf_cadence", "vendor": "lf", "attribute": "update cadence", "value": "refreshed daily", "quote": "Ratings are refreshed daily for monitored organizations.", "source": "lf26", "kind": "feature"},
+    {"id": "lf_free", "vendor": "lf", "attribute": "free access", "value": "a rating for your own domain", "quote": "Free Forever: a rating for your own domain", "source": "lfplans", "kind": "feature"},
+    {"id": "lf_no_price", "vendor": "lf", "attribute": "list price", "value": "no list price on the plans page", "kind": "absence", "pattern": "\\$\\s?\\d", "quote": "Talk to our team for a quote.", "source": "lfplans"},
+    {"id": "cv_scale", "vendor": "cv", "attribute": "rating scale", "value": "200 to 800", "quote": "Corvid Assure ratings run from 200 to 800", "source": "cvguide", "kind": "methodology"},
+    {"id": "cv_cadence", "vendor": "cv", "attribute": "update cadence", "value": "recalculated every day", "quote": "are recalculated every day", "source": "cvguide", "kind": "feature"},
+    {"id": "cv_groups_body", "vendor": "cv", "attribute": "signal groups", "value": "18", "quote": "The rating draws on 18 signal groups", "source": "cvguide", "kind": "methodology"},
+    {"id": "cv_groups_faq", "vendor": "cv", "attribute": "signal groups", "value": "17", "quote": "Corvid Assure uses 17 signal groups.", "source": "cvguide", "kind": "methodology"},
+    {"id": "cv_categories", "vendor": "cv", "attribute": "signal categories", "value": "3 categories", "quote": "organised into 3 categories", "source": "cvguide", "kind": "methodology"},
+    {"id": "cv_price_estimate", "vendor": "cv", "attribute": "price", "value": "reported price", "quote": "Corvid Assure pricing is reported to be around", "source": "mc", "kind": "price"}
+  ],
+  "topics": {
+    "brand": "lanternfish",
+    "aliases": {"corvidassure": "corvid-assure"},
+    "names": {"corvid-assure": "Corvid Assure", "lanternfish": "Lanternfish", "pinecrest": "Pinecrest", "gullwing": "Gullwing", "tidewater": "Tidewater"},
+    "families": {"lanternfish": "Security ratings", "corvid-assure": "Security ratings", "pinecrest": "Security ratings", "gullwing": "Threat intelligence"},
+    "sitemaps": [
+      {"site": "meridian", "url": "https://meridian.example/sitemap-compare.xml"},
+      {"site": "lanternfish", "url": "https://lanternfish.example/page-sitemap.xml"}
+    ],
+    "sites": [
+      {"id": "meridian", "name": "Meridian Compare", "patterns": [
+        {"kind": "pair", "regex": "/compare/(?P<a>[a-z0-9-]+?)-vs-(?P<b>[a-z0-9-]+)$"},
+        {"kind": "alternatives", "regex": "/alternatives/(?P<a>[a-z0-9-]+)$"}]},
+      {"id": "lanternfish", "name": "Lanternfish", "own": true, "patterns": [
+        {"kind": "pair_with_brand", "brand": "lanternfish", "regex": "/compare-lanternfish-vs-(?P<b>[a-z0-9-]+)/$"},
+        {"kind": "pair_with_brand", "brand": "lanternfish", "regex": "/blog/why-teams-pick-lanternfish-over-(?P<b>[a-z0-9-]+)/$"}]}
+    ]
+  }
+}

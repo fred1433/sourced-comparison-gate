@@ -1,0 +1,92 @@
+"""Prose check: the clean draft passes; plausible false sentences are blocked, wherever they sit."""
+import copy
+
+import pytest
+
+from claimgate.prose import check_prose, check_sentence
+from conftest import gate_of, load_run, prose_of
+
+
+@pytest.fixture
+def ctx(example):
+    run, rep = gate_of(example)
+    return {f["id"]: f for f in run["facts"]}, rep["verdicts"], run["vendors"], prose_of(example)
+
+
+def one(ctx, text, refs=(), editorial=False):
+    facts, verdicts, vendors, _ = ctx
+    return check_sentence("t", {"text": text, "refs": list(refs), "editorial": editorial}, facts, verdicts, vendors)
+
+
+def codes(problems):
+    return sorted({p["code"] for p in problems})
+
+
+def test_clean_draft_passes(ctx):
+    facts, verdicts, vendors, prose = ctx
+    assert check_prose(prose, facts, verdicts, vendors) == []
+
+
+def test_number_changed_after_expansion_is_blocked(ctx):
+    assert codes(one(ctx, "Organizations graded F at Lanternfish show a 9.8x higher likelihood.", ["lf_ratio_2026"])) == ["numbers"]
+
+
+def test_invented_product_name_is_blocked(ctx):
+    p = one(ctx, "Lanternfish Vendor Shield gives a letter grade from {{f:lf_grades}}.", ["lf_grades"])
+    assert codes(p) == ["names"] and {"Vendor", "Shield"} <= {x["detail"].split()[0] for x in p}
+
+
+def test_real_product_name_from_the_quote_passes(ctx):
+    assert one(ctx, "The Free Forever plan gives {{f:lf_free}}.", ["lf_free"]) == []
+
+
+def test_figures_swapped_between_vendors_are_blocked(ctx):
+    p = one(ctx, "Lanternfish ratings run from {{f:cv_scale}}, while Corvid Assure uses {{f:lf_scale}}.", ["cv_scale", "lf_scale"])
+    assert codes(p) == ["owner"]
+
+
+def test_two_facts_summed_are_blocked(ctx):
+    assert "numbers" in codes(one(ctx, "Corvid Assure uses 11 signal categories and families in all.", ["cv_categories", "lf_families"]))
+
+
+def test_citing_a_superseded_fact_is_blocked(ctx):
+    assert "refs" in codes(one(ctx, "Organizations graded F were {{f:lf_ratio_2022}} more likely.", ["lf_ratio_2022"]))
+
+
+def test_citing_a_held_conflict_is_blocked(ctx):
+    assert "refs" in codes(one(ctx, "Corvid Assure uses 18 signal groups.", ["cv_groups_body"]))
+
+
+def test_claim_without_a_source_is_blocked(ctx):
+    assert codes(one(ctx, "Corvid Assure updates its algorithm once per year.")) == ["unsourced"]
+
+
+def test_editorial_text_cannot_carry_numbers_or_names(ctx):
+    assert codes(one(ctx, "Ask for the last 3 audits.", editorial=True)) == ["numbers"]
+    assert codes(one(ctx, "Ask whether Gartner reviewed the model.", editorial=True)) == ["names"]
+
+
+def test_unknown_placeholder_is_blocked(ctx):
+    assert codes(one(ctx, "Corvid Assure has {{f:cv_customers}} customers.", ["cv_scale"])) == ["refs"]
+
+
+@pytest.mark.parametrize("path", ["title", "meta", "caption", "faq_q", "faq_heading", "table_label", "table_ask"])
+def test_every_place_on_the_page_is_checked(ctx, path):
+    facts, verdicts, vendors, prose = ctx
+    p = copy.deepcopy(prose)
+    b = {x["id"]: x for x in p["blocks"]}
+    if path == "title":
+        b["title"]["text"] += " in 2027"
+    elif path == "meta":
+        b["meta"]["text"] += " Rated by 7 analysts."
+    elif path == "caption":
+        b["t1"]["caption"] += " (12 rows)"
+    elif path == "faq_q":
+        b["faq"]["items"][0]["q"] = "Is the Pulse score updated daily?"
+    elif path == "faq_heading":
+        b["faq"]["heading"] = "Top 10 questions"
+    elif path == "table_label":
+        b["t1"]["rows"][0]["label"] = "Rating scale (Atlas engine)"
+    elif path == "table_ask":
+        b["t1"]["rows"][0]["ask"] = "Ask for 2 references."
+    assert check_prose(p, facts, verdicts, vendors) != []
