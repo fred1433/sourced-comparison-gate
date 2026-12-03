@@ -90,3 +90,18 @@ def test_every_place_on_the_page_is_checked(ctx, path):
     elif path == "table_ask":
         b["t1"]["rows"][0]["ask"] = "Ask for 2 references."
     assert check_prose(p, facts, verdicts, vendors) != []
+
+
+def test_two_cited_ranges_recombined_are_blocked(ctx):
+    p = one(ctx, "Lanternfish ratings run from 0 to 60.", ["lf_scale", "lf_grades"])
+    assert codes(p) == ["numbers"] and "outside its value" in p[0]["detail"]
+
+
+def test_value_without_a_number_given_to_the_wrong_vendor_is_blocked(ctx):
+    p = one(ctx, "Corvid Assure gives {{f:lf_free}}.", ["lf_free"])
+    assert codes(p) == ["owner"] and "lf_free" in p[0]["detail"]
+
+
+def test_names_from_one_quote_glued_into_a_new_name_are_blocked(ctx):
+    p = one(ctx, "The Forever Free plan gives {{f:lf_free}}.", ["lf_free"])
+    assert codes(p) == ["names"] and "as written" in p[0]["detail"]

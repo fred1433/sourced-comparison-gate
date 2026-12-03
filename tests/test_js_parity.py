@@ -23,6 +23,10 @@ CASES = [
     ("Ask for the last 3 audits.", [], True),
     ("Lanternfish's free plan gives {{f:lf_free}}.", ["lf_free"], False),
     ("It costs 1,200 a year.", ["cv_scale"], False),
+    ("Lanternfish ratings run from 0 to 60.", ["lf_scale", "lf_grades"], False),
+    ("Corvid Assure gives {{f:lf_free}}.", ["lf_free"], False),
+    ("The Forever Free plan gives {{f:lf_free}}.", ["lf_free"], False),
+    ("The Free Forever plan gives {{f:lf_free}}.", ["lf_free"], False),
 ]
 
 

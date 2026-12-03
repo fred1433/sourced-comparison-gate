@@ -5,13 +5,13 @@ Output: one verdict per fact, ACCEPTED, HELD or EXCLUDED, with a reason code. Re
 texts are written here, by code, never by a model.
 
 Checks, in order, for each fact:
-  1. its source was collected (not on a stopped domain) and frozen;
+  1. its source was frozen, by the collector or by `import` of a copy a reviewer saved; a source
+     on a domain the collector stopped on, with no frozen copy, is "not collected";
   2. its source carries at least one date (published, sitemap lastmod or retrieval);
   3. the frozen bytes still hash to the fingerprint recorded at freeze time;
   4. the quote is found verbatim in the frozen text;
   5. the source is published by the vendor the fact is about (otherwise third-party: excluded);
   6. every number of the value is in the quote (or, for text values, the value is in the quote);
-  6. the source is published by the vendor the fact is about (otherwise third-party: excluded);
   7. for an absence fact, the pattern does not occur anywhere in the frozen text.
 Then, field by field over the facts still standing:
   8. two values for the same vendor and attribute from documents of different versions:
@@ -93,7 +93,7 @@ def run_gate(run: dict, frozen: dict, cache_dir: Path, stopped: dict | None = No
     for sid, s in sources.items():
         rec = frozen.get(s["url"])
         if rec:
-            s.update({k: rec[k] for k in ("sha256", "retrieved_at", "file", "content_type", "http_last_modified") if k in rec})
+            s.update({k: rec[k] for k in ("sha256", "retrieved_at", "file", "content_type", "http_last_modified", "provenance") if k in rec})
         if s.get("published") and "file" in s:
             text = extract_text((Path(cache_dir) / s["file"]).read_bytes(), s.get("content_type", ""))
             texts[sid] = text
@@ -109,7 +109,7 @@ def run_gate(run: dict, frozen: dict, cache_dir: Path, stopped: dict | None = No
         if s is None:
             verdict(f, HELD, "not_frozen")
             continue
-        site = next((k for k in stopped if s["url"].split("/")[2].endswith(k)), None)
+        site = None if "file" in s else next((k for k in stopped if s["url"].split("/")[2].endswith(k)), None)
         if site:
             verdict(f, HELD, "not_collected", http=stopped[site]["status"])
             continue

@@ -72,6 +72,12 @@
     const spans = [];
     for (const vid in vendors) for (const m of text.matchAll(new RegExp(escapeRe(vendors[vid].name), 'g'))) spans.push([m.index, vid]);
     spans.sort((a, b) => a[0] - b[0]);
+    const valueSpans = [];
+    for (const f of cited) {
+      if (!f.value) continue;
+      for (const m of text.matchAll(new RegExp(escapeRe(f.value), 'g'))) valueSpans.push([m.index, m.index + m[0].length, f]);
+    }
+    valueSpans.sort((a, b) => a[0] - b[0] || (a[2].id < b[2].id ? -1 : a[2].id > b[2].id ? 1 : 0));
     const tokens = [];
     for (const m of text.matchAll(NUM)) tokens.push([m.index, m[0]]);
     for (const m of text.matchAll(WORD_RE)) tokens.push([m.index, m[0]]);
@@ -80,6 +86,7 @@
       const n = numbers(tok)[0];
       if (editorial) { bad('numbers', `editorial text carries the number ${tok}`); continue; }
       if (!(n in numsOk)) { bad('numbers', `${tok} is not in any cited fact`); continue; }
+      if (!valueSpans.some(([a, b]) => a <= pos && pos < b)) { bad('numbers', `${tok} matches a cited fact but stands outside its value`); continue; }
       const before = spans.filter(([p]) => p < pos).map(([, v]) => v);
       const owner = before.length ? before[before.length - 1] : null;
       if (owner && !numsOk[n].has(owner)) {
@@ -88,24 +95,44 @@
       }
     }
 
+    for (const [a, , f] of valueSpans) {
+      const before = spans.filter(([p]) => p < a).map(([, v]) => v);
+      if (before.length && before[before.length - 1] !== f.vendor) {
+        bad('owner', `the value of ${f.id} is about ${vendors[f.vendor].name}, but the sentence gives it to ${vendors[before[before.length - 1]].name}`);
+      }
+    }
+
     const vendorWords = new Set();
     for (const vid in vendors) for (const w of vendors[vid].name.split(/\s+/)) vendorWords.add(w);
     const quoteText = cited.map(f => f.quote + ' ' + f.value).join(' ');
+    const run = [];
+    const flush = () => {
+      if (run.length >= 2) {
+        const joined = text.slice(run[0][0], run[run.length - 1][1]);
+        if (!quoteText.includes(joined)) bad('names', `${joined} is not in a cited quote as written`);
+      }
+      run.length = 0;
+    };
     let first = true;
     for (const m of text.matchAll(CAP)) {
       const word = m[1].replace(/'s$/, '');
       const pre = text.slice(0, m.index).replace(/\s+$/, '');
       if (first || /[.?!:]$/.test(pre) || pre === '') {
         first = false;
-        if (!vendorWords.has(word) && !/[A-Z].*[A-Z]|\d/.test(word)) continue;
+        if (!vendorWords.has(word) && !/[A-Z].*[A-Z]|\d/.test(word)) { flush(); continue; }
       }
       first = false;
-      if (STOPWORDS.has(word) || vendorWords.has(word)) continue;
-      if (word.length === 1 && quoteText.includes(word)) continue;
+      if (STOPWORDS.has(word) || vendorWords.has(word)) { flush(); continue; }
+      if (word.length === 1 && quoteText.includes(word)) { flush(); continue; }
       if (editorial || !new RegExp('(?<![\\w])' + escapeRe(word) + '(?![\\w])').test(quoteText)) {
         bad('names', `${word} is not a vendor name and is not in a cited quote`);
+        flush();
+        continue;
       }
+      if (run.length && text.slice(run[run.length - 1][1], m.index) !== ' ') flush();
+      run.push([m.index, m.index + word.length]);
     }
+    flush();
     return problems;
   }
 

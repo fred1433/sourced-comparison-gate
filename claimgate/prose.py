@@ -10,10 +10,12 @@ A sentence is either a claim (refs required) or editorial (no refs, then no numb
 Checks on each sentence, after expansion:
   refs        every cited fact exists and was ACCEPTED by the gate;
   unsourced   a claim sentence cites at least one fact;
-  numbers     every number belongs to the value of a cited fact;
-  owner       the fact that supplies a number belongs to the vendor named closest before it;
+  numbers     every number belongs to the value of a cited fact, and stands inside that value
+              where it occurs in the text (so two cited ranges cannot be recombined);
+  owner       the fact that supplies a number, and every cited value, belongs to the vendor
+              named closest before it;
   names       every capitalised name (except the first word) is a vendor name or occurs in
-              the quote of a cited fact.
+              the quote of a cited fact, and a run of such names occurs there as written.
 Any failure blocks the export.
 """
 from __future__ import annotations
@@ -99,6 +101,14 @@ def check_sentence(where: str, s: dict, facts_all: dict, verdicts: dict, vendors
     spans = _vendor_spans(text, vendors)
     from .gate import _NUM, _WORD_RE  # same tokeniser as the gate
 
+    # where each cited value stands in the text, verbatim (the writer only ever inserts it whole)
+    value_spans = []
+    for f in cited:
+        if f["value"]:
+            for m in re.finditer(re.escape(f["value"]), text):
+                value_spans.append((m.start(), m.end(), f))
+    value_spans.sort(key=lambda v: (v[0], v[2]["id"]))
+
     tokens = [(m.start(), m.group(0)) for m in _NUM.finditer(text)] + [(m.start(), m.group(0)) for m in _WORD_RE.finditer(text)]
     for pos, tok in sorted(tokens):
         n = numbers(tok)[0]
@@ -108,13 +118,32 @@ def check_sentence(where: str, s: dict, facts_all: dict, verdicts: dict, vendors
         if n not in nums_ok:
             bad("numbers", f"{tok} is not in any cited fact")
             continue
+        if not any(a <= pos < b for a, b, _ in value_spans):
+            bad("numbers", f"{tok} matches a cited fact but stands outside its value")
+            continue
         before = [vid for p, vid in spans if p < pos]
         owner = before[-1] if before else None
         if owner and owner not in nums_ok[n]:
             bad("owner", f"{tok} comes from a fact about {', '.join(vendors[v]['name'] for v in sorted(nums_ok[n]))}, but the sentence gives it to {vendors[owner]['name']}")
 
+    for a, _b, f in value_spans:
+        before = [vid for p, vid in spans if p < a]
+        if before and before[-1] != f["vendor"]:
+            bad("owner", f"the value of {f['id']} is about {vendors[f['vendor']]['name']}, but the sentence gives it to {vendors[before[-1]]['name']}")
+
     vendor_words = {w for v in vendors.values() for w in v["name"].split()}
     quote_text = " ".join(f["quote"] + " " + f["value"] for f in cited)
+    # a run of capitalised words (one space apart) must also occur as written in a cited quote,
+    # so two real names cannot be glued into a third one
+    run: list = []
+
+    def flush():
+        if len(run) >= 2:
+            joined = text[run[0][0]:run[-1][1]]
+            if joined not in quote_text:
+                bad("names", f"{joined} is not in a cited quote as written")
+        run.clear()
+
     first = True
     for m in _CAP.finditer(text):
         word = re.sub(r"'s$", "", m.group(1))
@@ -124,14 +153,23 @@ def check_sentence(where: str, s: dict, facts_all: dict, verdicts: dict, vendors
         if first or pre.endswith((".", "?", "!", ":")) or pre == "":
             first = False
             if word not in vendor_words and not re.search(r"[A-Z].*[A-Z]|\d", word):
+                flush()
                 continue
         first = False
         if word in STOPWORDS or word in vendor_words:
+            flush()
             continue
         if len(word) == 1 and word in quote_text:
+            flush()
             continue
         if editorial or not re.search(r"(?<![\w])" + re.escape(word) + r"(?![\w])", quote_text):
             bad("names", f"{word} is not a vendor name and is not in a cited quote")
+            flush()
+            continue
+        if run and text[run[-1][1]:start] != " ":
+            flush()
+        run.append((start, start + len(word)))
+    flush()
     return problems
 
 

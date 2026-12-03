@@ -59,6 +59,7 @@ class Exhibits:
                 "publisher": self.vendors.get(src["publisher"], {}).get("name", src["publisher"]),
                 "sha256": src.get("sha256"), "dates": src.get("dates", {}),
                 "published_evidence": src.get("published_evidence"),
+                "provenance": src.get("provenance"),
             },
         }
 
@@ -73,8 +74,14 @@ def _sentence_html(s: dict, ctx) -> str:
     return f'<span class="claim" tabindex="0" role="button" aria-expanded="false" data-ex="{refs}">{text}{marks}</span>'
 
 
-def render(prose: dict, run: dict, report: dict, texts: dict, not_collected: dict) -> dict:
-    """not_collected: vendor id -> {"short", "long"} code-written texts for vendors whose sources were refused."""
+def _cites_vendor(sentences, facts, vid) -> bool:
+    return any(facts.get(r, {}).get("vendor") == vid for s in sentences for r in s.get("refs", []))
+
+
+def render(prose: dict, run: dict, report: dict, texts: dict, not_collected: dict, imported: dict | None = None) -> dict:
+    """not_collected: vendor id -> {"short", "long"} code-written texts for vendors whose sources were refused
+    and never frozen. imported: vendor id -> code-written note on the copies a reviewer saved for that vendor."""
+    imported = imported or {}
     vendors = run["vendors"]
     facts = {f["id"]: f for f in run["facts"]}
     accepted = {k: f for k, f in facts.items() if report["verdicts"][k]["status"] == ACCEPTED}
@@ -94,6 +101,8 @@ def render(prose: dict, run: dict, report: dict, texts: dict, not_collected: dic
             parts.append(f'<p class="draft-dek">{_esc(meta)}</p>')
             for vid, note in not_collected.items():
                 parts.append(f'<p class="held-note held-lead" data-vendor="{_esc(vid)}"><b>{_esc(vendors[vid]["name"])}:</b> {_esc(note["long"])}</p>')
+            for vid, note in imported.items():
+                parts.append(f'<p class="source-note" data-vendor="{_esc(vid)}"><b>{_esc(vendors[vid]["name"])}:</b> {_esc(note)}</p>')
         elif t == "question":
             parts.append(f'<h2 class="q" id="{_esc(b["id"])}">{_esc(exp(b["text"]))}</h2>')
         elif t == "answer":
@@ -102,6 +111,9 @@ def render(prose: dict, run: dict, report: dict, texts: dict, not_collected: dic
             if av and av in not_collected:
                 parts.append(f'<p class="held-note" data-vendor="{_esc(av)}"><b>{_esc(vendors[av]["name"])}:</b> '
                              f'{_esc(not_collected[av]["short"][0].lower() + not_collected[av]["short"][1:])}.</p>')
+            elif av and not _cites_vendor(b["sentences"], facts, av):
+                parts.append(f'<p class="held-note undocumented-note" data-vendor="{_esc(av)}"><b>{_esc(vendors[av]["name"])}:</b> '
+                             f'{NOT_DOCUMENTED[0].lower() + NOT_DOCUMENTED[1:]}</p>')
         elif t == "table":
             cols = b["vendors"]
             head = "".join(f'<th scope="col">{_esc(vendors[v]["name"])}</th>' for v in cols)

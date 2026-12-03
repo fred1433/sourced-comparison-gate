@@ -6,7 +6,7 @@ It does four things, in order:
 
 1. **Collect** public source documents politely: robots.txt read first and obeyed, an honest User-Agent, a delay between requests, a cache so a URL is fetched once, an explicit path scope per domain, a hard cap on the number of requests, and a permanent stop on a domain (subdomains included) at its first 403, 429 or 503. Only plain GET requests; no form, no workaround.
 2. **Freeze and gate** a table of facts. Each fact names its vendor, attribute, value, the exact quote and the source. The gate accepts it only if the source was frozen and still hashes to its fingerprint, carries a date, contains the quote verbatim, contains the value inside the quote, and is published by the vendor the fact is about. Then it compares facts field by field: an older document's value is excluded as superseded when versions say so; two values with no version to order them are both held.
-3. **Check the prose** written from the accepted facts. Writers never type figures: they write `{{f:fact_id}}` and `{{v:vendor_id}}`, and the code puts values and names in. The check then runs on the expanded text of every place a reader sees (title, meta description, questions, answers, table caption, cells, row labels, FAQ): each number must belong to a cited fact, and to the vendor named closest before it; each capitalised name must be a vendor name or occur in a cited quote; each claim must cite something; editorial sentences carry no number and no name. Any failure blocks the export.
+3. **Check the prose** written from the accepted facts. Writers never type figures: they write `{{f:fact_id}}` and `{{v:vendor_id}}`, and the code puts values and names in. The check then runs on the expanded text of every place a reader sees (title, meta description, questions, answers, table caption, cells, row labels, FAQ): each number must belong to a cited fact, stand inside that fact's value where it occurs in the text (two cited ranges cannot be recombined), and belong to the vendor named closest before it; each cited value, with or without a number, must belong to the vendor named closest before it; each capitalised name must be a vendor name or occur in a cited quote, and a run of such names must occur there as written; each claim must cite something; editorial sentences carry no number and no name. Any failure blocks the export.
 4. **Map topics** from sitemaps: one row per buyer question, with every URL that already answers it, the intent (brand vs competitor, competitor vs competitor, across categories, alternatives) and a decision (enrich, attach to one canonical URL, create, check intent). Search data plugs in per URL; no overlap threshold is assumed.
 
 Three dates stay separate for every source: the date the document displays (kept only if its words are found in the frozen copy), the sitemap lastmod, and the retrieval date. Facts about features, prices or absences whose source shows no date of its own are flagged "recheck before publishing".
@@ -45,7 +45,14 @@ On the example, the gate accepts ten facts, excludes the 2022 incident ratio as 
 }
 ```
 
-Fact kinds: `methodology`, `feature`, `price`, `absence` (with a `pattern` that must not occur anywhere in the frozen source, for statements such as "no list price on the page"). A copy saved by a reviewer goes under `imports` and is frozen by `claimgate import` with its own retrieval date and provenance.
+Fact kinds: `methodology`, `feature`, `price`, `absence` (with a `pattern` that must not occur anywhere in the frozen source, for statements such as "no list price on the page"). A copy saved by a reviewer goes under `imports` and is frozen by `claimgate import` with its own retrieval date and provenance:
+
+```json
+"imports": [{"url": "https://vendor.example/guide", "path": "imports/guide.html",
+             "retrieved_at": "2026-12-01T09:00:00+00:00", "provenance": "saved from a browser by a reviewer on 1 Dec 2026, the collector was refused"}]
+```
+
+The gate then treats the copy like a collected page, also on a domain where the collector was stopped: the fingerprint, date, quote and publisher checks all apply, each exhibit carries the provenance, and `build` writes a note in the draft saying where the copies came from instead of marking the vendor "not collected". A page on that domain with no copy stays "not collected". A missing file stops `import` with a plain message.
 
 ## Browser mirror
 
@@ -62,7 +69,7 @@ claimgate/template.py  semantic comparison HTML, exhibits, FAQPage JSON-LD
 claimgate/topics.py    topic rows, decisions, search-data join, CSV
 claimgate/gate.js      browser mirror of the prose and exhibit checks
 examples/fictional/    invented vendors, fixtures and prose
-tests/                 collector limits, gate verdicts, prose cases, topics, build, JS parity
+tests/                 collector limits, imports, gate verdicts, prose cases, topics, build, JS parity
 ```
 
 ## Limits

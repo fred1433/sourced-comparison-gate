@@ -92,6 +92,9 @@ def test_absence_fact_fails_when_a_price_appears(example):
 
 
 def test_refused_domain_holds_every_fact_on_it(example):
+    index = json.loads((example / "cache" / "index.json").read_text())
+    del index["https://corvid.example/guides/complete-guide-to-ratings"]  # refused, so never frozen
+    (example / "cache" / "index.json").write_text(json.dumps(index))
     _, rep = gate_of(example, stopped={"corvid.example": {"status": 403}})
     assert all(rep["verdicts"][k]["code"] == "not_collected" for k in ("cv_scale", "cv_cadence", "cv_categories"))
     assert "HTTP 403" in rep["verdicts"]["cv_scale"]["reason"]

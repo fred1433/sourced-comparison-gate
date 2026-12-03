@@ -64,7 +64,10 @@ def cmd_import(run, base, args):
     (cache / "raw").mkdir(parents=True, exist_ok=True)
     index = read_json(cache / "index.json", {})
     for imp in run.get("imports", []):
-        raw = (base / imp["path"]).read_bytes()
+        path = base / imp["path"]
+        if not path.is_file():
+            sys.exit(f"claimgate: import file not found: {imp['path']} (listed for {imp['url']})")
+        raw = path.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
         (cache / "raw" / f"{digest}.bin").write_bytes(raw)
         index[imp["url"]] = {
@@ -147,24 +150,40 @@ def cmd_build(run, base, args):
     cache = cache_of(run, base)
     texts = {sid: extract_text((cache / s["file"]).read_bytes(), s.get("content_type", ""))
              for sid, s in report["sources"].items() if "file" in s}
-    not_collected = {}
+    not_collected, imported = {}, {}
     for vid, v in run["vendors"].items():
         hits = [(site, info) for site, info in sorted(stopped.items()) if any(d.endswith(site) for d in v.get("domains", []))]
+        own = [s for s in report["sources"].values() if s["publisher"] == vid]
+        copies = [s for s in own if s.get("provenance") and "file" in s]
+        refusal = ""
         if hits:
             sites = " and ".join(site for site, _ in hits)
-            codes = sorted({str(info["status"]) for _, info in hits})
+            codes = "/".join(sorted({str(info["status"]) for _, info in hits}))
             day = datetime.fromisoformat(hits[0][1]["at"]).strftime("%-d %b %Y")
             verb = "answered" if len(hits) == 1 else "both answered"
+            refusal = f"{sites} {verb} HTTP {codes} on {day}"
+        if copies:
+            by_prov: dict = {}
+            for s in copies:
+                by_prov.setdefault(s["provenance"], []).append(s)
+            said = []
+            for prov, group in by_prov.items():
+                n = len(group)
+                said.append(f"{'the page' if n == 1 else f'the {n} pages'} cited here {'was' if n == 1 else 'were'} {prov}")
+            note = "; ".join(said)
+            note = note[0].upper() + note[1:] + (f" ({refusal})." if refusal else ".")
+            imported[vid] = note + " Each copy was frozen on import with its own fingerprint and retrieval date, then checked by the same gate."
+        elif hits and not any("file" in s for s in own):
             not_collected[vid] = {
-                "short": f"Not collected (HTTP {'/'.join(codes)}, {day})",
-                "long": f"not collected. {sites} {verb} HTTP {'/'.join(codes)} to the collector on {day}, so every claim about this vendor is held until a source is frozen.",
+                "short": f"Not collected (HTTP {codes}, {day})",
+                "long": f"not collected. {refusal} to the collector, so every claim about this vendor is held until a source is frozen.",
             }
-    page = render(prose, run, report, texts, not_collected)
+    page = render(prose, run, report, texts, not_collected, imported)
     out = Path(args.outdir)
     out.mkdir(parents=True, exist_ok=True)
     (out / "article.html").write_text(page["html"])
     (out / "faq.jsonld.html").write_text(jsonld_script(page["jsonld"]))
-    (out / "page.json").write_text(json.dumps({k: page[k] for k in ("title", "meta", "exhibits", "held", "jsonld")}, indent=1))
+    (out / "page.json").write_text(json.dumps({**{k: page[k] for k in ("title", "meta", "exhibits", "held", "jsonld")}, "imported": imported, "not_collected": not_collected}, indent=1))
     (out / "report.json").write_text(json.dumps(report, indent=1, default=str))
     print(f"written to {out}: {len(page['exhibits'])} exhibits, {len(page['held'])} held or excluded facts")
     return 0
